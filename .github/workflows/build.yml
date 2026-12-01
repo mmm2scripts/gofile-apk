@@ -59,10 +59,56 @@ jobs:
           print("Dependency resolution verified.")
           PY
 
+      - name: Restore Gradle dependency cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-v1-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            gradle-android-v1-${{ runner.os }}-
+
+      - name: Configure Maven Central mirror
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/central-mirror.gradle" <<'GRADLE'
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+          def mirrorCentral = { repositories ->
+              repositories.withType(MavenArtifactRepository).all { repo ->
+                  if (repo.url != null && repo.url.host in ['repo.maven.apache.org', 'repo1.maven.org']) {
+                      repo.url = URI.create('https://maven-central.storage-download.googleapis.com/maven2/')
+                      println("Using Google Cloud Maven Central mirror: " + repo.url)
+                  }
+              }
+          }
+
+          gradle.beforeProject { project ->
+              mirrorCentral(project.buildscript.repositories)
+              mirrorCentral(project.repositories)
+          }
+          gradle.beforeSettings { settings ->
+              mirrorCentral(settings.pluginManagement.repositories)
+              mirrorCentral(settings.dependencyResolutionManagement.repositories)
+          }
+          GRADLE
+          curl --fail --silent --show-error --retry 3 --max-time 60 -o /dev/null https://maven-central.storage-download.googleapis.com/maven2/javax/annotation/javax.annotation-api/1.3.2/javax.annotation-api-1.3.2.pom
+
       - name: Build Android APK
         run: |
           test -f "$PIP_CONSTRAINT"
-          buildozer -v android debug
+          set -o pipefail
+          for attempt in 1 2 3; do
+            if buildozer -v android debug 2>&1 | tee "$RUNNER_TEMP/build.log"; then
+              exit 0
+            fi
+            if ! grep -Eq '429|Too Many Requests|503 Service Unavailable' "$RUNNER_TEMP/build.log" || [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep "$((attempt * 90))"
+          done
+          exit 1
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
