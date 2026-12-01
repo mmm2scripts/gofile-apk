@@ -74,7 +74,7 @@ class GoFileApp(App):
                               multiline=False, size_hint_y=None, height=48)
         self.password = TextInput(hint_text="Password (only if the link needs one)",
                                   multiline=False, password=True, size_hint_y=None, height=48)
-        self.token = TextInput(hint_text="Premium API token (optional)",
+        self.token = TextInput(hint_text="Account token (optional; blank = guest)",
                                multiline=False, password=True, size_hint_y=None, height=48)
         self.btn = Button(text="Download images", size_hint_y=None, height=56)
         self.btn.bind(on_release=self.start)
@@ -82,7 +82,7 @@ class GoFileApp(App):
         self.free_btn.bind(on_release=self.open_free)
         self.bar = ProgressBar(max=100, size_hint_y=None, height=12)
 
-        self.log_label = Label(text="Paste a link. Free downloads open in your browser.", size_hint_y=None,
+        self.log_label = Label(text="Paste a shared link and tap Download images. No token needed for guest mode.", size_hint_y=None,
                                halign="left", valign="top")
         self.log_label.bind(
             width=lambda *_: setattr(self.log_label, "text_size", (self.log_label.width, None)),
@@ -143,9 +143,6 @@ class GoFileApp(App):
         link = self.link.text.strip()
         if not link:
             self.log("Paste a GoFile link first.")
-            return
-        if not self.token.text.strip():
-            self.open_free()
             return
         self.btn.disabled = True
         self.bar.value = 0

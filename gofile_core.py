@@ -4,12 +4,17 @@ import mimetypes
 import os
 import re
 import time
+from urllib.parse import urlsplit
 
 import requests
 
 API = "https://api.gofile.io"
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tiff", ".tif", ".heic", ".heif", ".avif"}
-UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
+UA = "Mozilla/5.0"
+LOCALE = "en-US"
+# Website protocol reference: https://github.com/Lysagxra/GoFileDownloader
+# The guest session is temporary and does not grant access to private files.
+WEBSITE_SEED = "12af056dacea0b"
 
 session = requests.Session()
 session.headers["User-Agent"] = UA
@@ -21,7 +26,7 @@ class GofileError(Exception):
 
 def safe_name(name):
     name = re.sub(r'[\\/:*?"<>|]', "_", name or "").strip()
-    return name or "file"
+    return name if name not in ("", ".", "..") else "file"
 
 
 def parse_id(text):
@@ -46,19 +51,40 @@ def get_json(r, stage):
     return j["data"]
 
 
-def check_account(token):
-    r = session.get(f"{API}/accounts/getid",
-                    headers={"Authorization": f"Bearer {token}"}, timeout=30)
-    return get_json(r, "Account authentication").get("tier", "")
+def guest_session():
+    response = session.post(API + "/accounts", timeout=30)
+    result = get_json(response, "Guest authentication")
+    token = result.get("token")
+    if not isinstance(token, str) or not token:
+        raise GofileError("Guest authentication: no account token returned")
+    return token
 
 
-def get_contents(cid, token, password=None):
-    params = {"page": 1, "pageSize": 100}
+def website_headers(token):
+    window = int(time.time() / (4 * 60 * 60))
+    components = [UA, LOCALE, token, str(window), WEBSITE_SEED]
+    digest = hashlib.sha256("::".join(components).encode("utf-8")).hexdigest()
+    return {
+        "Authorization": "Bearer " + token,
+        "X-Website-Token": digest,
+        "X-BL": LOCALE,
+        "Accept": "*/*",
+        "Origin": "https://gofile.io",
+        "Referer": "https://gofile.io/",
+    }
+
+
+def get_contents(cid, token, password=None, guest=False):
+    params = {"cache": "true", "sortField": "createTime", "sortDirection": 1}
     if password:
         params["password"] = hashlib.sha256(password.encode()).hexdigest()
-    headers = {"Authorization": f"Bearer {token}"}
-    r = session.get(f"{API}/contents/{cid}", params=params, headers=headers, timeout=30)
-    return get_json(r, "Folder listing")
+    headers = website_headers(token) if guest else {"Authorization": "Bearer " + token}
+    response = session.get(API + "/contents/" + cid, params=params,
+                           headers=headers, timeout=30)
+    data = get_json(response, "Folder listing")
+    if data.get("password") and data.get("passwordStatus") != "passwordOk":
+        raise GofileError("passwordRequired")
+    return data
 
 
 def is_image(item):
@@ -66,14 +92,21 @@ def is_image(item):
     return ext in IMAGE_EXTS or str(item.get("mimetype", "")).startswith("image/")
 
 
-def collect(cid, token, password, prefix=""):
+def collect(cid, token, password, prefix="", guest=False, visited=None):
     """Return list of (file_item, subfolder_path) for every image, recursing into folders."""
-    data = get_contents(cid, token, password)
+    if visited is None:
+        visited = set()
+    if cid in visited:
+        return []
+    visited.add(cid)
+    data = get_contents(cid, token, password, guest)
+    if data.get("type") == "file":
+        return [(data, prefix)] if is_image(data) else []
     found = []
     for child in (data.get("children") or {}).values():
         if child.get("type") == "folder":
             sub = (prefix + "/" if prefix else "") + safe_name(child.get("name"))
-            found += collect(child["id"], token, password, sub)
+            found += collect(child["id"], token, password, sub, guest, visited)
         elif child.get("type") == "file" and is_image(child):
             found.append((child, prefix))
     return found
@@ -83,13 +116,19 @@ def download_to_temp(item, work_dir, token, on_percent=None):
     os.makedirs(work_dir, exist_ok=True)
     tmp = os.path.join(work_dir, "current.part")
     size = item.get("size") or 0
+    target = urlsplit(item.get("link", ""))
+    host = target.hostname or ""
+    if target.scheme != "https" or not (host == "gofile.io" or host.endswith(".gofile.io")):
+        raise GofileError("Untrusted file URL")
+    cookies = requests.cookies.RequestsCookieJar()
+    cookies.set("accountToken", token, domain=host, secure=True)
     for attempt in range(3):
         try:
             with session.get(
                 item["link"],
                 stream=True,
                 headers={"Authorization": f"Bearer {token}"},
-                cookies={"accountToken": token},
+                cookies=cookies,
                 timeout=60,
             ) as r:
                 r.raise_for_status()
@@ -123,9 +162,9 @@ def explain(code):
     if "passwordRequired" in code or "passwordWrong" in code:
         return "This link needs a password. Type it in the Password box and try again."
     if "notPremium" in code or "premiumRequired" in code:
-        return "GoFile requires Premium API access for automatic folder listings. You can use GoFile in your browser instead."
+        return "GoFile did not authorize this download for your account. Use the browser option or an account with permission."
     if "401" in code or "403" in code:
-        return "Access denied: " + code + ". Check your account token and permission to view the files."
+        return "Access denied: " + code + ". Check your permissions or use Open free download page."
     if "notFound" in code:
         return "Link not found or expired."
     return f"GoFile said: {code}"
@@ -139,16 +178,15 @@ def download_all(link, password, token, work_dir, log, progress, save):
         return
     log("Connecting to GoFile...")
     try:
-        if not token:
-            log("Automatic folder downloads require an authorized GoFile Premium API token. For standard or guest access, use GoFile in your browser.")
-            return
-        token = token.strip()
-        if token.lower().startswith("bearer "):
-            token = token[7:].strip()
-        if check_account(token).lower() != "premium":
-            log("This account does not have Premium API access. Use GoFile in your browser.")
-            return
-        items = collect(cid, token, password)
+        guest = not bool(token)
+        if guest:
+            log("Opening a temporary GoFile guest session...")
+            token = guest_session()
+        else:
+            token = token.strip()
+            if token.lower().startswith("bearer "):
+                token = token[7:].strip()
+        items = collect(cid, token, password, guest=guest)
     except GofileError as e:
         log(explain(str(e)))
         return
