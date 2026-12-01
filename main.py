@@ -1,6 +1,7 @@
 import os
 import shutil
 import threading
+import webbrowser
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -73,13 +74,15 @@ class GoFileApp(App):
                               multiline=False, size_hint_y=None, height=48)
         self.password = TextInput(hint_text="Password (only if the link needs one)",
                                   multiline=False, password=True, size_hint_y=None, height=48)
-        self.token = TextInput(hint_text="Account token (optional)",
-                               multiline=False, size_hint_y=None, height=48)
+        self.token = TextInput(hint_text="Premium API token (optional)",
+                               multiline=False, password=True, size_hint_y=None, height=48)
         self.btn = Button(text="Download images", size_hint_y=None, height=56)
         self.btn.bind(on_release=self.start)
+        self.free_btn = Button(text="Open free download page", size_hint_y=None, height=48)
+        self.free_btn.bind(on_release=self.open_free)
         self.bar = ProgressBar(max=100, size_hint_y=None, height=12)
 
-        self.log_label = Label(text="Paste a link and tap Download.", size_hint_y=None,
+        self.log_label = Label(text="Paste a link. Free downloads open in your browser.", size_hint_y=None,
                                halign="left", valign="top")
         self.log_label.bind(
             width=lambda *_: setattr(self.log_label, "text_size", (self.log_label.width, None)),
@@ -88,7 +91,7 @@ class GoFileApp(App):
         scroll = ScrollView()
         scroll.add_widget(self.log_label)
 
-        for w in (self.link, self.password, self.token, self.btn, self.bar, scroll):
+        for w in (self.link, self.password, self.token, self.btn, self.free_btn, self.bar, scroll):
             root.add_widget(w)
         self.lines = []
         return root
@@ -116,10 +119,33 @@ class GoFileApp(App):
         Clock.schedule_once(lambda _dt: setattr(self.btn, "disabled", False))
 
     # ---- actions ----
+    def open_free(self, *_):
+        cid = core.parse_id(self.link.text.strip())
+        if not cid:
+            self.log("Paste a valid GoFile link first.")
+            return
+        url = "https://gofile.io/d/" + cid
+        try:
+            if platform == "android":
+                from jnius import autoclass
+                Intent = autoclass("android.content.Intent")
+                Uri = autoclass("android.net.Uri")
+                activity = autoclass("org.kivy.android.PythonActivity").mActivity
+                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            else:
+                if not webbrowser.open(url):
+                    raise RuntimeError("No browser found")
+            self.log("Opened GoFile. Download the available files in your browser.")
+        except Exception:
+            self.log("Open the GoFile link manually in your browser.")
+
     def start(self, *_):
         link = self.link.text.strip()
         if not link:
             self.log("Paste a GoFile link first.")
+            return
+        if not self.token.text.strip():
+            self.open_free()
             return
         self.btn.disabled = True
         self.bar.value = 0
