@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -19,10 +19,37 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
-          BT="$SDK/build-tools/35.0.0"
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "Android SDK: $SDK"
+          ls -la "$SDK"
           JAR="$SDK/platforms/android-35/android.jar"
+          if [ ! -f "$JAR" ]; then
+            JAR="$(find "$SDK/platforms" -maxdepth 2 -name android.jar -print | sort -V | tail -n 1)"
+          fi
+          BT="$SDK/build-tools/35.0.0"
+          if [ ! -x "$BT/aapt2" ] || [ ! -x "$BT/d8" ] || [ ! -x "$BT/apksigner" ] || [ ! -x "$BT/zipalign" ] || [ ! -x "$BT/aapt" ]; then
+            BT=""
+            for candidate in $(find "$SDK/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -Vr); do
+              if [ -x "$candidate/aapt2" ] && [ -x "$candidate/d8" ] && [ -x "$candidate/apksigner" ] && [ -x "$candidate/zipalign" ] && [ -x "$candidate/aapt" ]; then
+                BT="$candidate"
+                break
+              fi
+            done
+          fi
+          if [ ! -f "$JAR" ] || [ -z "$BT" ]; then
+            MANAGER="$(command -v sdkmanager || true)"
+            if [ -z "$MANAGER" ]; then
+              MANAGER="$(find "$SDK" -type f -name sdkmanager -print | sort -V | tail -n 1)"
+            fi
+            test -n "$MANAGER" || { echo "No SDK manager found"; exit 1; }
+            "$MANAGER" --sdk_root="$SDK" --install "platforms;android-35" "build-tools;35.0.0"
+            JAR="$SDK/platforms/android-35/android.jar"
+            BT="$SDK/build-tools/35.0.0"
+          fi
+          test -f "$JAR"
+          test -x "$BT/d8"
+          echo "Platform jar: $JAR"
+          echo "Build tools: $BT"
           mkdir -p out/classes out/dex bin
           javac --release 8 -classpath "$JAR" -d out/classes native/src/org/gofiletools/gofileimages/MainActivity.java
           jar cf out/classes.jar -C out/classes .
