@@ -5,7 +5,7 @@ package.domain = org.gofiletools
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas
 version = 1.0
-requirements = python3==3.14.2,hostpython3==3.14.2,kivy==2.3.2,requests,urllib3,chardet,idna,certifi
+requirements = python3==3.14.2,hostpython3==3.14.2,kivy==2.3.2,requests,charset-normalizer==3.3.2,urllib3,chardet,idna,certifi
 orientation = portrait
 fullscreen = 0
 android.permissions = INTERNET,WRITE_EXTERNAL_STORAGE
