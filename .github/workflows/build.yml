@@ -50,19 +50,20 @@ jobs:
           test -x "$BT/d8"
           echo "Platform jar: $JAR"
           echo "Build tools: $BT"
-          mkdir -p out/classes out/dex bin
+          mkdir -p out/classes out/dex out/res bin
           javac --release 8 -classpath "$JAR" -d out/classes native/src/org/gofiletools/gofileimages/MainActivity.java
           jar cf out/classes.jar -C out/classes .
           "$BT/d8" --release --min-api 29 --lib "$JAR" --output out/dex out/classes.jar
-          "$BT/aapt2" link -I "$JAR" --manifest native/AndroidManifest.xml -o out/unsigned.apk
+          "$BT/aapt2" compile native/res/drawable/ic_launcher.xml -o out/res
+          "$BT/aapt2" link -I "$JAR" --manifest native/AndroidManifest.xml -o out/unsigned.apk out/res/drawable_ic_launcher.xml.flat
           (cd out/dex && zip -q ../unsigned.apk classes.dex)
           "$BT/zipalign" -f 4 out/unsigned.apk out/aligned.apk
           keytool -genkeypair -keystore out/debug.jks -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          "$BT/apksigner" sign --ks out/debug.jks --ks-pass pass:android --key-pass pass:android --out bin/GoFileImages.apk out/aligned.apk
-          "$BT/apksigner" verify --verbose bin/GoFileImages.apk
-          "$BT/aapt" dump badging bin/GoFileImages.apk
+          "$BT/apksigner" sign --ks out/debug.jks --ks-pass pass:android --key-pass pass:android --out bin/GoFileImages-v3.apk out/aligned.apk
+          "$BT/apksigner" verify --verbose bin/GoFileImages-v3.apk
+          "$BT/aapt" dump badging bin/GoFileImages-v3.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: GoFileImages-apk
-          path: bin/GoFileImages.apk
+          name: GoFileImages-v3-apk
+          path: bin/GoFileImages-v3.apk
           if-no-files-found: error
