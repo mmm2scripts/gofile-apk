@@ -38,8 +38,31 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install buildozer==1.6.0 setuptools 'cython==0.29.34' virtualenv
 
+      - name: Verify Python sources and Android dependency resolution
+        run: |
+          python -m py_compile main.py gofile_core.py
+          printf '%s\n' 'charset-normalizer==3.3.2' > "$RUNNER_TEMP/android-constraints.txt"
+          export PIP_CONSTRAINT="$RUNNER_TEMP/android-constraints.txt"
+          echo "PIP_CONSTRAINT=$PIP_CONSTRAINT" >> "$GITHUB_ENV"
+          python -m pip install --dry-run --ignore-installed --only-binary=:all: --platform=android_24_arm64_v8a --platform=android_24_aarch64 --python-version 3.14.2 --report "$RUNNER_TEMP/android-dependencies.json" certifi chardet charset-normalizer filetype idna requests six urllib3
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          report = json.loads((Path(os.environ["RUNNER_TEMP"]) / "android-dependencies.json").read_text())
+          packages = {p["metadata"]["name"].lower().replace("_", "-"): p for p in report["install"]}
+          assert packages["charset-normalizer"]["metadata"]["version"] == "3.3.2", "Unexpected charset-normalizer version"
+          for name, package in packages.items():
+              wheel = urlsplit(package["download_info"]["url"]).path.rsplit("/", 1)[-1]
+              print(name, wheel)
+              assert wheel.endswith("-none-any.whl"), f"Incompatible wheel selected: {wheel}"
+          print("Dependency resolution verified.")
+          PY
+
       - name: Build Android APK
-        run: buildozer -v android debug
+        run: |
+          test -f "$PIP_CONSTRAINT"
+          buildozer -v android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
